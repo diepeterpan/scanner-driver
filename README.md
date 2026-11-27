@@ -39,6 +39,7 @@ Both models share an identical USB packet protocol, with hardware capability aut
   - Automatic paper jam detection and recovery (`SANE_STATUS_JAMMED`).
   - Full hardware stream synchronization between pages.
   - Hardware line doubling support for high-speed 600 DPI feeding.
+  - **ADF Lead-In & Stretch Compensation (`--adf-stretch-fix`)**: Enabled by default (`SANE_TRUE`). Compensates for mechanical ADF roller pickup lead-in (`3.2 mm` skip) and top-of-page vertical stretch (`1.16x` over `0–65 mm`, `1.05x` over `65–70 mm`, `1.00x` beyond `70 mm`), automatically extending the raw hardware scan height so the bottom of the page is not clipped. Toggle with `--adf-stretch-fix=no` / `--adf-stretch-fix=yes` in SANE frontends (or change the default `val_adf_stretch_fix` in `driver/c/ricoh_sp110.c` for AirSane).
 - **Safe Session Management & Software Reset**:
   - Implements clean two-stage session teardown (`OP_FINISH_SCAN` followed by `OP_PARK_CARRIAGE`).
   - Carriage homing and protocol soft-reset (`--cancel`) recovers stalled scanner states without risky USB bus PHY resets.

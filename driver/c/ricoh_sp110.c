@@ -1111,8 +1111,8 @@ SANE_Status sane_ricoh_sp110_start(SANE_Handle handle) {
   s->hw_line_index = 0;
   s->adf_raw_line_idx = 0;
   s->adf_out_line_idx = 0;
-  /* Calibrated ADF leading-edge offset (7.4 mm) + top-of-page stretch (1.25x for 0..65mm, 1.12x for 65..70mm) */
-  s->adf_next_target_raw_line = (int)((7.4 * eff_dpi) / 25.4 + 0.5);
+  /* Calibrated ADF leading-edge offset (3.2 mm) + top-of-page stretch (1.16x for 0..65mm, 1.05x for 65..70mm) */
+  s->adf_next_target_raw_line = (int)((3.2 * eff_dpi) / 25.4 + 0.5);
 
   /* Build 17-byte parameter block */
   uint8_t payload[17];
@@ -1150,8 +1150,8 @@ SANE_Status sane_ricoh_sp110_start(SANE_Handle handle) {
   }
   uint16_t max_y_600 = (strcmp(s->val_source, "ADF") == 0) ? 8400 : 7016;
   if (s->val_adf_stretch_fix && strcmp(s->val_source, "ADF") == 0) {
-    /* Request extra 24.25 mm (573 @ 600 DPI) to compensate for skipped/unstretched top lines */
-    uint32_t ext_h = (uint32_t)h_600 + 573;
+    /* Request extra 13.85 mm (327 @ 600 DPI) to compensate for skipped/unstretched top lines */
+    uint32_t ext_h = (uint32_t)h_600 + 327;
     h_600 = (ext_h > max_y_600) ? max_y_600 : (uint16_t)ext_h;
   }
   if (start_y_600 + h_600 > max_y_600) {
@@ -1551,13 +1551,13 @@ SANE_Status sane_ricoh_sp110_read(SANE_Handle handle, SANE_Byte *data,
       if (adf_fix) {
         s->adf_out_line_idx++;
         double y_mm = (s->adf_out_line_idx * 25.4) / eff_dpi;
-        double raw_mm = 7.4;
+        double raw_mm = 3.2;
         if (y_mm <= 65.0) {
-          raw_mm += 1.25 * y_mm;
+          raw_mm += 1.16 * y_mm;
         } else if (y_mm <= 70.0) {
-          raw_mm += 1.25 * 65.0 + 1.12 * (y_mm - 65.0);
+          raw_mm += 1.16 * 65.0 + 1.05 * (y_mm - 65.0);
         } else {
-          raw_mm += 1.25 * 65.0 + 1.12 * 5.0 + (y_mm - 70.0);
+          raw_mm += 1.16 * 65.0 + 1.05 * 5.0 + (y_mm - 70.0);
         }
         s->adf_next_target_raw_line = (int)((raw_mm * eff_dpi) / 25.4 + 0.5);
       }
