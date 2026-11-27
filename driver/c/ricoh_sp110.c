@@ -510,6 +510,7 @@ SANE_Status sane_ricoh_sp110_open(SANE_String_Const devicename,
   s->val_contrast = 0;
   s->val_threshold = 128;
   s->val_negative = SANE_FALSE;
+  s->val_adf_stretch_fix = SANE_TRUE;
   s->last_has_paper = SANE_FALSE;
   build_tone_lut(s);
 
@@ -758,6 +759,17 @@ sane_ricoh_sp110_get_option_descriptor(SANE_Handle handle, SANE_Int option) {
     opt->constraint_type = SANE_CONSTRAINT_NONE;
     break;
 
+  case OPT_ADF_STRETCH_FIX:
+    opt->name = "adf-stretch-fix";
+    opt->title = "ADF Stretch Fix";
+    opt->desc = "Compensate for ADF leading-edge offset and top-of-page vertical stretch";
+    opt->type = SANE_TYPE_BOOL;
+    opt->unit = SANE_UNIT_NONE;
+    opt->size = sizeof(SANE_Word);
+    opt->cap = SANE_CAP_SOFT_SELECT | SANE_CAP_SOFT_DETECT | SANE_CAP_AUTOMATIC;
+    opt->constraint_type = SANE_CONSTRAINT_NONE;
+    break;
+
   case OPT_SENSOR_GROUP:
     opt->name = "";
     opt->title = "Sensors";
@@ -873,6 +885,9 @@ SANE_Status sane_ricoh_sp110_control_option(SANE_Handle handle, SANE_Int option,
     case OPT_NEGATIVE:
       *(SANE_Bool *)val = s->val_negative;
       break;
+    case OPT_ADF_STRETCH_FIX:
+      *(SANE_Bool *)val = s->val_adf_stretch_fix;
+      break;
     case OPT_PAGE_LOADED:
       if (!s->scanning) {
         int hp = 0;
@@ -908,6 +923,7 @@ SANE_Status sane_ricoh_sp110_control_option(SANE_Handle handle, SANE_Int option,
       return SANE_STATUS_GOOD;
     case OPT_NEGATIVE:
       s->val_negative = SANE_FALSE;
+  s->val_adf_stretch_fix = SANE_TRUE;
       build_tone_lut(s);
       return SANE_STATUS_GOOD;
     default:
@@ -1006,6 +1022,9 @@ SANE_Status sane_ricoh_sp110_control_option(SANE_Handle handle, SANE_Int option,
       s->val_negative = (*(SANE_Bool *)val) ? SANE_TRUE : SANE_FALSE;
       build_tone_lut(s);
       break;
+    case OPT_ADF_STRETCH_FIX:
+      s->val_adf_stretch_fix = (*(SANE_Bool *)val) ? SANE_TRUE : SANE_FALSE;
+      break;
     default:
       return SANE_STATUS_INVAL;
     }
@@ -1090,6 +1109,10 @@ SANE_Status sane_ricoh_sp110_start(SANE_Handle handle) {
    * 75/100/150/200 DPI are captured at 300 DPI hardware resolution. */
   int hw_dpi = (eff_dpi >= 600) ? 600 : 300;
   s->hw_line_index = 0;
+  s->adf_raw_line_idx = 0;
+  s->adf_out_line_idx = 0;
+  /* Calibrated ADF leading-edge offset (7.4 mm) + top-of-page stretch (1.25x for 0..65mm, 1.12x for 65..70mm) */
+  s->adf_next_target_raw_line = (int)((7.4 * eff_dpi) / 25.4 + 0.5);
 
   /* Build 17-byte parameter block */
   uint8_t payload[17];
@@ -1126,6 +1149,11 @@ SANE_Status sane_ricoh_sp110_start(SANE_Handle handle) {
     start_x_600 = (w_600 < 5100) ? (5100 - w_600) : 0;
   }
   uint16_t max_y_600 = (strcmp(s->val_source, "ADF") == 0) ? 8400 : 7016;
+  if (s->val_adf_stretch_fix && strcmp(s->val_source, "ADF") == 0) {
+    /* Request extra 24.25 mm (573 @ 600 DPI) to compensate for skipped/unstretched top lines */
+    uint32_t ext_h = (uint32_t)h_600 + 573;
+    h_600 = (ext_h > max_y_600) ? max_y_600 : (uint16_t)ext_h;
+  }
   if (start_y_600 + h_600 > max_y_600) {
     start_y_600 = (h_600 < max_y_600) ? (max_y_600 - h_600) : 0;
   }
@@ -1515,12 +1543,47 @@ SANE_Status sane_ricoh_sp110_read(SANE_Handle handle, SANE_Byte *data,
       }
     }
 
-    s->out_buf_len += (size_t)out_bpl;
+    int eff_dpi = s->val_preview ? 75 : s->val_resolution;
+    SANE_Bool adf_fix = (s->val_adf_stretch_fix && strcmp(s->val_source, "ADF") == 0) ? SANE_TRUE : SANE_FALSE;
+
+    if (!adf_fix || s->adf_raw_line_idx >= s->adf_next_target_raw_line) {
+      s->out_buf_len += (size_t)out_bpl;
+      if (adf_fix) {
+        s->adf_out_line_idx++;
+        double y_mm = (s->adf_out_line_idx * 25.4) / eff_dpi;
+        double raw_mm = 7.4;
+        if (y_mm <= 65.0) {
+          raw_mm += 1.25 * y_mm;
+        } else if (y_mm <= 70.0) {
+          raw_mm += 1.25 * 65.0 + 1.12 * (y_mm - 65.0);
+        } else {
+          raw_mm += 1.25 * 65.0 + 1.12 * 5.0 + (y_mm - 70.0);
+        }
+        s->adf_next_target_raw_line = (int)((raw_mm * eff_dpi) / 25.4 + 0.5);
+      }
+    }
+    s->adf_raw_line_idx++;
 
     /* Software line doubling for 600 DPI ADF */
     if (s->adf_600_doubling) {
-      memcpy(s->out_buf + s->out_buf_len, dst, (size_t)out_bpl);
-      s->out_buf_len += (size_t)out_bpl;
+      if (!adf_fix || s->adf_raw_line_idx >= s->adf_next_target_raw_line) {
+        memcpy(s->out_buf + s->out_buf_len, dst, (size_t)out_bpl);
+        s->out_buf_len += (size_t)out_bpl;
+        if (adf_fix) {
+          s->adf_out_line_idx++;
+          double y_mm = (s->adf_out_line_idx * 25.4) / eff_dpi;
+          double raw_mm = 7.4;
+          if (y_mm <= 65.0) {
+            raw_mm += 1.25 * y_mm;
+          } else if (y_mm <= 70.0) {
+            raw_mm += 1.25 * 65.0 + 1.12 * (y_mm - 65.0);
+          } else {
+            raw_mm += 1.25 * 65.0 + 1.12 * 5.0 + (y_mm - 70.0);
+          }
+          s->adf_next_target_raw_line = (int)((raw_mm * eff_dpi) / 25.4 + 0.5);
+        }
+      }
+      s->adf_raw_line_idx++;
     }
   }
 

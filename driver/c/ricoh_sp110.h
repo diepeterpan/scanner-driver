@@ -75,6 +75,7 @@ enum {
     OPT_CONTRAST,
     OPT_THRESHOLD,
     OPT_NEGATIVE,
+    OPT_ADF_STRETCH_FIX,
     OPT_SENSOR_GROUP,
     OPT_PAGE_LOADED,
     NUM_OPTIONS
@@ -118,6 +119,7 @@ typedef struct Ricoh_Scanner {
     SANE_Int val_contrast;
     SANE_Int val_threshold;
     SANE_Bool val_negative;
+    SANE_Bool val_adf_stretch_fix;
     SANE_Bool last_has_paper;
     uint8_t lut[256];
 
@@ -140,6 +142,9 @@ typedef struct Ricoh_Scanner {
     SANE_Bool downscale_150;
     SANE_Bool downscale_200;
     int hw_line_index;
+    int adf_raw_line_idx;
+    int adf_out_line_idx;
+    int adf_next_target_raw_line;
 
     /* Bulk transfer chunk buffer */
     uint8_t *raw_chunk_buf;
